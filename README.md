@@ -1,27 +1,39 @@
+<div align="center">
+
 # 🐳 i2pd-docker
 
-[![Docker Image Size](https://img.shields.io/docker/image-size/whn0thacked/i2pd-docker?style=flat-square&logo=docker&color=blue)](https://hub.docker.com/r/whn0thacked/i2pd-docker)
-[![Docker Pulls](https://img.shields.io/docker/pulls/whn0thacked/i2pd-docker?style=flat-square&logo=docker)](https://hub.docker.com/r/whn0thacked/i2pd-docker)
-[![Architecture](https://img.shields.io/badge/arch-amd64%20%7C%20arm64-important?style=flat-square)](#)
-[![Security: non-root](https://img.shields.io/badge/security-non--root-success?style=flat-square)](#)
-[![Base Image](https://img.shields.io/badge/base-distroless%2Fstatic%3Anonroot-blue?style=flat-square)](https://github.com/GoogleContainerTools/distroless)
-[![Upstream](https://img.shields.io/badge/upstream-i2pd-008751?style=flat-square)](https://github.com/PurpleI2P/i2pd)
+**A minimal, security-hardened Docker image for i2pd — the C++ implementation of the I2P anonymous network.**
 
-A minimal, secure, and production-oriented Docker image for **i2pd** — a C++ implementation of the **I2P** (Invisible Internet Project) anonymous network layer.
+Fully static binary · distroless runtime · non-root · multi-arch · auto-rebuilt from upstream
 
-Built as a **fully static** binary and shipped in a **distroless** runtime image, running as **non-root** by default.
+[![Docker Image Size](https://img.shields.io/docker/image-size/whn0thacked/i2pd-docker?style=for-the-badge&logo=docker&logoColor=white&color=blue)](https://hub.docker.com/r/whn0thacked/i2pd-docker)
+[![Docker Pulls](https://img.shields.io/docker/pulls/whn0thacked/i2pd-docker?style=for-the-badge&logo=docker&logoColor=white)](https://hub.docker.com/r/whn0thacked/i2pd-docker)
+[![Architecture](https://img.shields.io/badge/arch-amd64%20%7C%20arm64-important?style=for-the-badge)](#)
+[![Security: non-root](https://img.shields.io/badge/security-non--root-success?style=for-the-badge)](#)
+[![Base Image](https://img.shields.io/badge/base-distroless%2Fstatic%3Anonroot-blue?style=for-the-badge)](https://github.com/GoogleContainerTools/distroless)
+[![Upstream](https://img.shields.io/badge/upstream-i2pd%20BSD--3--Clause-008751?style=for-the-badge)](https://github.com/PurpleI2P/i2pd)
+
+[Docker Hub](https://hub.docker.com/r/whn0thacked/i2pd-docker) · [Quick Start](#-quick-start) · [Configuration](#-configuration) · [Security](#-security-hardening) · [Build](#-build)
+
+</div>
 
 ---
 
-## ✨ Features
+## 📑 Table of Contents
 
-- **🔐 Secure by default:** Distroless runtime + non-root user + read-only filesystem.
-- **🏗 Multi-arch:** Supports `amd64` and `arm64`.
-- **📦 Static binary:** Built for `gcr.io/distroless/static:nonroot` — no libc, no dynamic linker.
-- **🌐 Full-featured:** I2P router with NTCP2/SSU2, SOCKS/HTTP proxy, SAM, BOB, I2CP, I2PControl.
-- **🧾 Config-driven:** Mount config files or configure via CLI flags.
-- **🔄 Auto-updated:** CI checks for new upstream releases and rebuilds automatically.
-- **🧰 Build-time pinning:** Upstream repo/ref are configurable via build args.
+- [Important Notice](#-important-notice)
+- [Architecture](#-architecture)
+- [Project Structure](#-project-structure)
+- [Features](#-features)
+- [Quick Start](#-quick-start)
+- [Configuration](#-configuration)
+- [Usage](#-usage)
+- [I2P Services](#-i2p-services)
+- [Security Hardening](#-security-hardening)
+- [Build](#-build)
+- [Testing](#-testing)
+- [License](#-license)
+- [Useful Links](#-useful-links)
 
 ---
 
@@ -32,6 +44,77 @@ I2P is an anonymous network layer. Using I2P may be restricted, monitored, or il
 **You are responsible for compliance with local laws** and for safe deployment (firewalling, access control, logging, monitoring).
 
 i2pd is under **active development**. While functional and production-ready, always check the [upstream repository](https://github.com/PurpleI2P/i2pd) for the latest updates and security advisories.
+
+---
+
+## 🗺️ Architecture
+
+```mermaid
+flowchart TB
+    subgraph CI["GitHub Actions — hourly schedule, Dockerfile push, manual dispatch"]
+        Check["Read upstream HEAD<br/>PurpleI2P/i2pd @ openssl"] --> Compare{"New commit vs<br/>state.json?"}
+        Compare -- yes --> Buildx["buildx multi-arch<br/>linux/amd64, linux/arm64"]
+        Compare -- no --> Skip["Skip build"]
+    end
+
+    subgraph Dockerfile["Multi-stage Dockerfile"]
+        Builder["Builder — dhi.io/alpine-base:3.23-dev<br/>static C++ build, UPnP, LTO"] --> Runtime["Runtime — gcr.io/distroless/static:nonroot<br/>/i2pd binary, no shell"]
+    end
+
+    Buildx --> Dockerfile
+    Dockerfile --> Hub[("Docker Hub<br/>latest · YYYYMMDD · sha-HASH")]
+    Buildx --> Commit["Commit state.json<br/>with upstream metadata"]
+
+    Hub --> App["i2pd router container<br/>UID 65534 · read-only rootfs"]
+
+    subgraph Ports["Interfaces"]
+        P1["4567 tcp/udp — NTCP2 / SSU2"]
+        P2["7070 — web console"]
+        P3["4447 — SOCKS5"]
+        P4["4444 — HTTP proxy"]
+        P5["7656 SAM · 2827 BOB<br/>7654 I2CP · 7650 I2PControl"]
+    end
+
+    App --> Ports
+    App --> Volume[("Named volume<br/>/home/nonroot/data")]
+```
+
+Build flow:
+
+1. The workflow reads the latest commit on the upstream `openssl` branch via the GitHub API.
+2. It compares that SHA with `.github/i2pd-docker/state.json`; unchanged commits skip the build.
+3. On a change (or a forced/manual run, or a `Dockerfile` push), Buildx builds `linux/amd64` and `linux/arm64` images from the same multi-stage Dockerfile.
+4. The image is pushed to Docker Hub as `latest`, a `YYYYMMDD` date tag, and a `sha-<short>` tag.
+5. The workflow commits the new upstream metadata to `state.json`.
+
+The last mirrored build is recorded in [`.github/i2pd-docker/state.json`](.github/i2pd-docker/state.json): upstream commit `af9c014e` from 2026-03-11 on the `openssl` branch.
+
+---
+
+## 📂 Project Structure
+
+```text
+i2pd-docker/
+├── Dockerfile                              # two-stage static build → distroless runtime
+├── .github/
+│   ├── i2pd-docker/
+│   │   └── state.json                      # last built upstream commit metadata
+│   └── workflows/
+│       └── i2pd-docker-build.yml           # hourly upstream check + multi-arch build/push
+└── README.md
+```
+
+---
+
+## ✨ Features
+
+- **🔐 Secure by default:** Distroless runtime + non-root user + read-only filesystem.
+- **🏗 Multi-arch:** Supports `amd64` and `arm64`.
+- **📦 Static binary:** Built for `gcr.io/distroless/static:nonroot` — no libc, no dynamic linker.
+- **🌐 Full-featured:** I2P router with NTCP2/SSU2, SOCKS/HTTP proxy, SAM, BOB, I2CP, I2PControl.
+- **🧾 Config-driven:** Mount config files or configure via CLI flags.
+- **🔄 Auto-updated:** Hourly CI check of the upstream `openssl` branch; rebuilds when the commit changes.
+- **🧰 Build-time pinning:** Upstream repository, branch, and tag are configurable via build args.
 
 ---
 
@@ -109,6 +192,8 @@ curl http://127.0.0.1:7070
 # Should return i2pd web console HTML
 ```
 
+> **Config note:** the image ships a default config at `/etc/i2pd/i2pd.conf` (from the upstream `i2pd-docker.conf`). The compose example mounts `./i2pd.conf` over it, so create that file first — or remove the bind mount to use the bundled config.
+
 ### Docker Run (one-liner)
 
 ```bash
@@ -129,7 +214,7 @@ docker run -d --name i2pd \
 
 ---
 
-## ⚙️ Configuration Reference
+## ⚙️ Configuration
 
 ### CLI Parameters
 
@@ -171,20 +256,20 @@ docker run -d --name i2pd \
 | `i2pd.conf` | Main router configuration: ports, limits, network settings, features |
 | `tunnels.conf` | Client and server tunnel definitions for I2P services |
 
----
+### Container Behavior
 
-## 🧠 Container Behavior
-
-- **ENTRYPOINT:** `/usr/local/bin/i2pd`
+- **ENTRYPOINT:** `/i2pd`
 - **CMD (default):**
 
 ```text
 --datadir=/home/nonroot/data \
 --conf=/etc/i2pd/i2pd.conf \
---tunconf=/etc/i2pd/tunnels.conf
+--certsdir=/etc/i2pd/certificates
 ```
 
 The container runs an I2P router with NTCP2/SSU2 transport, web console on `7070`, and SOCKS5 proxy on `4447`.
+
+> The default CMD does not pass `--tunconf`. To use `tunnels.conf`, pass it explicitly (as the compose example does).
 
 Override by passing your own arguments:
 
@@ -195,7 +280,7 @@ docker run ... whn0thacked/i2pd-docker:latest --conf=/etc/i2pd/custom.conf
 
 ---
 
-## 📝 Advanced Usage
+## 🧠 Usage
 
 ### Custom config file
 
@@ -323,8 +408,13 @@ This image applies the following hardening measures:
 
 This Dockerfile supports pinning upstream i2pd source:
 
-- `I2PD_REPO` (default: `https://github.com/PurpleI2P/i2pd.git`)
-- `I2PD_REF` (default: `master`)
+| Build arg | Default | Description |
+|---|---|---|
+| `BUILD_IMAGE` | `dhi.io/alpine-base:3.23-dev` | Builder stage base image |
+| `RUNTIME_IMAGE` | `gcr.io/distroless/static:nonroot` | Runtime stage base image |
+| `REPO_URL` | `https://github.com/PurpleI2P/i2pd.git` | Upstream i2pd repository |
+| `GIT_BRANCH` | `openssl` | Upstream branch cloned by default |
+| `GIT_TAG` | empty | Optional upstream tag checked out after cloning |
 
 ### Multi-arch build
 
@@ -335,11 +425,11 @@ docker buildx build \
   --push .
 ```
 
-### Build a specific commit
+### Build a specific upstream tag
 
 ```bash
 docker buildx build \
-  --build-arg I2PD_REF=a1b2c3d4e5f6 \
+  --build-arg GIT_TAG=<upstream-tag> \
   -t whn0thacked/i2pd-docker:dev \
   --push .
 ```
@@ -355,13 +445,22 @@ docker run --rm i2pd:test --version
 
 ---
 
-## 🔗 Useful Links
+## 🧪 Testing
 
-- **i2pd upstream:** https://github.com/PurpleI2P/i2pd
-- **i2pd documentation:** https://i2pd.readthedocs.io/
-- **i2pd configuration:** https://i2pd.readthedocs.io/en/latest/user-guide/configuration.html
-- **I2P Project:** https://geti2p.net/
-- **Distroless images:** https://github.com/GoogleContainerTools/distroless
+The repository ships no test suite of its own; the image is validated at build and run time:
+
+```bash
+# Build locally
+docker buildx build --load -t i2pd:test .
+
+# Binary smoke test (distroless has no shell; exec-form healthcheck avoids it)
+docker run --rm i2pd:test --version
+
+# Compose healthcheck from the Quick Start example
+docker inspect --format '{{json .State.Health.Status}}' i2pd
+```
+
+The CI workflow builds both architectures and pushes only after the Dockerfile compiles; the image's own labels and the `state.json` commit record carry the upstream revision.
 
 ---
 
@@ -370,3 +469,14 @@ docker run --rm i2pd:test --version
 This Dockerfile, CI pipeline, and associated documentation are licensed under the [GNU General Public License v3.0](https://www.gnu.org/licenses/gpl-3.0.html).
 
 i2pd itself is licensed under **BSD 3-Clause** by the [I2P Project](https://geti2p.net/).
+
+---
+
+## 🔗 Useful Links
+
+- **i2pd upstream:** https://github.com/PurpleI2P/i2pd
+- **i2pd documentation:** https://i2pd.readthedocs.io/
+- **i2pd configuration:** https://i2pd.readthedocs.io/en/latest/user-guide/configuration.html
+- **I2P Project:** https://geti2p.net/
+- **Distroless images:** https://github.com/GoogleContainerTools/distroless
+- **Docker Hub:** https://hub.docker.com/r/whn0thacked/i2pd-docker
